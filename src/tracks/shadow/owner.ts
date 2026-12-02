@@ -16,6 +16,14 @@ function readOwner(gitDir: string): string | undefined {
   }
 }
 
+function realpathOrUndefined(p: string): string | undefined {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return undefined;
+  }
+}
+
 /** The checkout's git common dir, so linked worktrees of one repo count as one owner. */
 function ownerOf(repoRoot: string): string {
   const out = execFileSync("git", ["-C", repoRoot, "rev-parse", "--git-common-dir"], {
@@ -31,7 +39,8 @@ function ownerOf(repoRoot: string): string {
  *
  * An unset owner (a repo created before this check) is claimed when `claim` is
  * true. An owner whose directory no longer exists (the repo was moved or
- * deleted) is reclaimed the same way. `claim` is false for read-only status.
+ * deleted) is reclaimed the same way, as is an owner path that resolves through
+ * symlinks to this same repo. `claim` is false for read-only status.
  */
 export function checkShadowOwner(shadowRepoPath: string, repoRoot: string, claim: boolean): void {
   if (!fs.existsSync(shadowRepoPath)) return;
@@ -41,6 +50,13 @@ export function checkShadowOwner(shadowRepoPath: string, repoRoot: string, claim
 
   if (owner === me) return;
   if (owner !== undefined && fs.existsSync(owner)) {
+    // The recorded path can still resolve because a symlink now stands where
+    // the repo used to live (e.g. a compat link after a move). Same repo under
+    // another name is not a second owner, so re-claim instead of refusing.
+    if (realpathOrUndefined(owner) === me) {
+      if (claim) execFileSync("git", [gitDir, "config", OWNER_KEY, me]);
+      return;
+    }
     throw new Error(
       `shadow repo at ${shadowRepoPath} belongs to ${owner}, not ${me} — two repos are sharing one shadow repo (usually the same root commit). Remove it, or fix the other repo, before syncing from here`,
     );
