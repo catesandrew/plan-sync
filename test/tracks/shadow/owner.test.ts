@@ -54,6 +54,28 @@ describe("checkShadowOwner", () => {
     expect(() => checkShadowOwner(shadow, repoB, true)).not.toThrow();
   });
 
+  it("accepts an owner path that symlinks to this same repo (compat link after a move)", () => {
+    const link = path.join(tmpDir, "old-home");
+    fs.symlinkSync(repoA, link);
+    const stale = path.join(link, ".git");
+    execFileSync("git", [`--git-dir=${shadow}`, "config", "plan-sync.owner", stale]);
+    const readOwner = () =>
+      execFileSync("git", [`--git-dir=${shadow}`, "config", "--get", "plan-sync.owner"], { encoding: "utf8" }).trim();
+
+    expect(() => checkShadowOwner(shadow, repoA, false)).not.toThrow();
+    expect(readOwner()).toBe(stale);
+    expect(() => checkShadowOwner(shadow, repoA, true)).not.toThrow();
+    expect(readOwner()).toBe(fs.realpathSync(path.join(repoA, ".git")));
+  });
+
+  it("still refuses a different repo even when the owner is recorded through a symlink", () => {
+    const link = path.join(tmpDir, "alias-of-a");
+    fs.symlinkSync(repoA, link);
+    execFileSync("git", [`--git-dir=${shadow}`, "config", "plan-sync.owner", path.join(link, ".git")]);
+
+    expect(() => checkShadowOwner(shadow, repoB, true)).toThrow(/belongs to/);
+  });
+
   it("read-only status never claims", () => {
     checkShadowOwner(shadow, repoA, false);
 
